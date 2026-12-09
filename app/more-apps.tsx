@@ -139,7 +139,7 @@ function forThisPhone(list: HiveApp[]) {
 
 // Tags each link with the app it came from, so the stores can count installs from this screen.
 // Apple's provider token (App Store Connect > Analytics > Campaigns); empty = untagged iPhone links.
-const APPLE_PT = '';
+const APPLE_PT = '129282446';
 const from = myName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'app';
 const playRef = encodeURIComponent(`utm_source=${from}&utm_medium=inapp&utm_campaign=moreapps`);
 
