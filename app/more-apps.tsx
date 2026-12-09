@@ -137,9 +137,24 @@ function forThisPhone(list: HiveApp[]) {
   return list.filter((a) => a.id !== me && a.name !== myName && (Platform.OS === 'android' ? !!a.android : !!a.ios));
 }
 
+// Tags each link with the app it came from, so the stores can count installs from this screen.
+// Apple's provider token (App Store Connect > Analytics > Campaigns); empty = untagged iPhone links.
+const APPLE_PT = '';
+const from = myName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'app';
+const playRef = encodeURIComponent(`utm_source=${from}&utm_medium=inapp&utm_campaign=moreapps`);
+
 async function openStore(a: HiveApp) {
-  const native = Platform.OS === 'android' ? `market://details?id=${a.android}` : `itms-apps://apps.apple.com/app/id${a.ios}`;
-  const web = Platform.OS === 'android' ? `https://play.google.com/store/apps/details?id=${a.android}` : `https://apps.apple.com/app/id${a.ios}`;
+  const appleQ = APPLE_PT ? `?pt=${APPLE_PT}&ct=inapp-${from}&mt=8` : '';
+  const native =
+    Platform.OS === 'android'
+      ? `market://details?id=${a.android}&referrer=${playRef}`
+      : APPLE_PT
+        ? `https://apps.apple.com/app/apple-store/id${a.ios}${appleQ}`
+        : `itms-apps://apps.apple.com/app/id${a.ios}`;
+  const web =
+    Platform.OS === 'android'
+      ? `https://play.google.com/store/apps/details?id=${a.android}&referrer=${playRef}`
+      : `https://apps.apple.com/app/id${a.ios}${appleQ}`;
   try {
     await Linking.openURL(native);
   } catch {
