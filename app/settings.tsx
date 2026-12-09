@@ -311,6 +311,14 @@ export default function SettingsScreen() {
             <Text style={styles.helperText}>A quick walk through where everything is on the Home screen.</Text>
           </View>
 
+          <View style={styles.payoutsSection}>
+            <TouchableOpacity style={styles.payoutsRow} onPress={() => router.push('/more-apps' as any)}>
+              <Text style={styles.payoutsStatusText}>More from HiveBuilt</Text>
+              <Text style={styles.saveText}>See apps ›</Text>
+            </TouchableOpacity>
+            <Text style={styles.helperText}>Other free apps from the people who make Ping.</Text>
+          </View>
+
           {isAdmin && (
             <View style={styles.payoutsSection}>
               {/* Expo Router's generated route types (.expo/types/router.d.ts)
