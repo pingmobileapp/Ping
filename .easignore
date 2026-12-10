@@ -54,3 +54,4 @@ deno.lock
 /dist
 /store-screenshots
 /docs
+/.claude
