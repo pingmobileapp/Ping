@@ -21,7 +21,7 @@ export async function loadMemberGroups<T extends MinimalContact>(
   supabase: SupabaseClient,
   userId: string,
   myContacts: T[]
-): Promise<{ groups: SelectableGroup[]; newContacts: T[] }> {
+): Promise<{ groups: SelectableGroup[]; newContacts: T[]; failed?: boolean }> {
   const { data, error } = await supabase
     .from('groups')
     .select('id, name, owner_id, group_members(user_id, contacts(name, phone))')
@@ -30,7 +30,7 @@ export async function loadMemberGroups<T extends MinimalContact>(
 
   if (error) {
     console.error('Error loading shared groups:', error);
-    return { groups: [], newContacts: [] };
+    return { groups: [], newContacts: [], failed: true };
   }
 
   // Grows as members are materialized so two members of the same group (or

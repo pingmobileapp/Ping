@@ -13,6 +13,7 @@ import {
   Alert,
 } from 'react-native';
 import { useRouter, Stack } from 'expo-router';
+import { clearEventDrafts } from '../lib/eventDrafts';
 import { supabase } from '../supabase';
 import { useAuth } from '../lib/AuthContext';
 import { pickProfileImage } from '../lib/imagePicker';
@@ -157,6 +158,7 @@ export default function SettingsScreen() {
       Alert.alert('Error', 'Could not delete your account. Try again in a moment.');
       return;
     }
+    if (session?.user?.id) await clearEventDrafts(session.user.id);
     await signOut();
   };
 

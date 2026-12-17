@@ -36,6 +36,7 @@ import AddPersonalItemModal from "../../components/AddPersonalItemModal";
 import CalendarHeaderRow from "../../components/CalendarHeaderRow";
 import CreateEventModal from "../../components/CreateEventModal";
 import DayNoteChecklist from "../../components/DayNoteChecklist";
+import DraftRow, { draftTitle } from "../../components/DraftRow";
 import EventCard, { PingEvent } from "../../components/EventCard";
 import EventDetailModal from "../../components/EventDetailModal";
 import ExternalEventRow from "../../components/ExternalEventRow";
@@ -49,6 +50,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import AppTour, { Rect, TourStep } from "../../components/AppTour";
 import { useAnyModalOpen } from "../../lib/modalPresence";
 import { onInvitesLinked } from "../../lib/healInvites";
+import { draftPhotoUri, EventDraft, getEventDrafts, removeEventDraft, stopDraftReminder } from "../../lib/eventDrafts";
 import { AppTourMode, getAppTourMode, markAppTourDone } from "../../lib/appTour";
 import ScheduleReviewModal from "../../components/ScheduleReviewModal";
 import WeekGrid, { DaysVisible, WeekGridHandle } from "../../components/WeekGrid";
@@ -164,6 +166,53 @@ export default function HomeScreen() {
     recurrenceRule: ExternalEvent['recurrenceRule'];
     startDate: Date;
   } | null>(null);
+  // New Event forms that were never finished, saved on this phone as they
+  // were typed (lib/eventDrafts.ts). Read again each time the form closes.
+  const [eventDrafts, setEventDrafts] = useState<EventDraft[]>([]);
+  const [openDraft, setOpenDraft] = useState<EventDraft | null>(null);
+  const draftsUserId = session?.user?.id;
+  useEffect(() => {
+    if (modalVisible) return;
+    if (!draftsUserId) {
+      setEventDrafts([]);
+      return;
+    }
+    let stale = false;
+    getEventDrafts(draftsUserId).then((drafts) => {
+      if (!stale) setEventDrafts(drafts);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [modalVisible, draftsUserId]);
+  const draftToFinish = eventDrafts.find((d) => d.remind);
+  const handleOpenDraft = async (draft: EventDraft) => {
+    const [imageUri, originalImageUri] = await Promise.all([
+      draftPhotoUri(draft.form.imageUri),
+      draftPhotoUri(draft.form.originalImageUri),
+    ]);
+    setConvertPrefill(null);
+    setConvertSource(draft.source);
+    setOpenDraft({ ...draft, form: { ...draft.form, imageUri, originalImageUri } });
+    setModalVisible(true);
+  };
+  const handleDeleteDraft = (draft: EventDraft) => {
+    Alert.alert("Delete this draft?", `"${draftTitle(draft)}" hasn't been sent to anyone.`, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () => {
+          setEventDrafts((prev) => prev.filter((d) => d.id !== draft.id));
+          if (draftsUserId) removeEventDraft(draftsUserId, draft.id);
+        },
+      },
+    ]);
+  };
+  const handleDismissDraftCard = (draft: EventDraft) => {
+    setEventDrafts((prev) => prev.map((d) => (d.id === draft.id ? { ...d, remind: false } : d)));
+    if (draftsUserId) stopDraftReminder(draftsUserId, draft.id);
+  };
   const [scanningSchedule, setScanningSchedule] = useState(false);
   const [scheduleReviewEvents, setScheduleReviewEvents] = useState<ExtractedEvent[] | null>(null);
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
@@ -992,6 +1041,7 @@ const portrait = () => ScreenOrientation.lockAsync(ScreenOrientation.Orientation
 
   const handleCreated = async (status: "sent" | "draft") => {
     setModalVisible(false);
+    setOpenDraft(null);
     setConvertPrefill(null);
     if (convertSource) {
       const source = convertSource;
@@ -1849,8 +1899,10 @@ const portrait = () => ScreenOrientation.lockAsync(ScreenOrientation.Orientation
     if (dragY.value > 0) collapseCalendar();
   };
   const availableViews = (Object.keys(VIEW_LABELS) as HomeView[]).filter((view) =>
+    // Always there, even when empty: someone who just lost an event needs to
+    // find where it would be (2026-12-16).
     view === "drafts"
-      ? events.some((e) => e.status === "draft")
+      ? true
       : view === "declined"
         ? events.some((e) => myRsvpByEvent[e.id] === "declined")
         : view === "hidden"
@@ -1899,7 +1951,7 @@ const portrait = () => ScreenOrientation.lockAsync(ScreenOrientation.Orientation
   const emptyText = showHiddenOnly
     ? "Nothing hidden."
     : showDraftsOnly
-      ? "No drafts right now."
+      ? "No drafts right now. Events you start and don't finish are saved here."
       : showDeclinedOnly
         ? "No declined events."
         : showImportantOnly
@@ -1961,10 +2013,42 @@ const portrait = () => ScreenOrientation.lockAsync(ScreenOrientation.Orientation
         onLongPressHide={() => showHideOptions(item.event)}
       />
     );
-  const upcomingEmptyComponent = !loading ? <Text style={styles.emptyText}>{emptyText}</Text> : null;
+  const upcomingEmptyComponent = !loading && !(showDraftsOnly && eventDrafts.length > 0) ? <Text style={styles.emptyText}>{emptyText}</Text> : null;
+
+  // Unfinished forms come first in Drafts, whatever day is picked.
+  const draftRows = showDraftsOnly ? (
+    <>
+      {eventDrafts.map((d) => (
+        <DraftRow key={d.id} draft={d} onPress={() => handleOpenDraft(d)} onDelete={() => handleDeleteDraft(d)} />
+      ))}
+    </>
+  ) : null;
 
   const upcomingBanners = (
     <>
+      {draftToFinish && !activeView && (
+        // The whole card is the button - a full-width one ended up under the
+        // + button.
+        <TouchableOpacity
+          style={styles.phonePromptCard}
+          onPress={() => handleOpenDraft(draftToFinish)}
+          activeOpacity={0.8}
+        >
+          <View style={styles.phonePromptHeader}>
+            <Text style={[styles.phonePromptTitle, { flex: 1 }]} numberOfLines={1}>
+              📝 Finish "{draftTitle(draftToFinish)}"?
+            </Text>
+            <TouchableOpacity
+              onPress={() => handleDismissDraftCard(draftToFinish)}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityLabel="Dismiss"
+            >
+              <Text style={styles.phonePromptDismiss}>✕</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={styles.phonePromptBody}>It's saved as a draft. Tap to keep going.</Text>
+        </TouchableOpacity>
+      )}
       {eventsLoadError && (
         <TouchableOpacity style={styles.errorPromptRow} onPress={() => fetchEvents()}>
           <Text style={styles.errorPromptText}>⚠️ Couldn't load your events — tap to retry</Text>
@@ -2146,7 +2230,8 @@ const portrait = () => ScreenOrientation.lockAsync(ScreenOrientation.Orientation
                 extraData={myRsvpByEvent}
                 refreshControl={<RefreshControl refreshing={loading} onRefresh={handleRefresh} tintColor={colors.primary} />}
                 renderItem={renderUpcomingItem}
-                ListEmptyComponent={upcomingEmptyComponent}
+                ListHeaderComponent={draftRows}
+              ListEmptyComponent={upcomingEmptyComponent}
                 contentContainerStyle={{ paddingVertical: 12, paddingBottom: 120 }}
               />
             </View>
@@ -2167,6 +2252,7 @@ const portrait = () => ScreenOrientation.lockAsync(ScreenOrientation.Orientation
               extraData={myRsvpByEvent}
               refreshControl={<RefreshControl refreshing={loading} onRefresh={handleRefresh} tintColor={colors.primary} />}
               renderItem={renderUpcomingItem}
+              ListHeaderComponent={draftRows}
               ListEmptyComponent={upcomingEmptyComponent}
               contentContainerStyle={{ paddingVertical: 12, paddingBottom: 120 }}
             />
@@ -2266,8 +2352,11 @@ const portrait = () => ScreenOrientation.lockAsync(ScreenOrientation.Orientation
 
       <CreateEventModal
         visible={modalVisible}
+        draft={openDraft}
+        convertSource={convertSource}
         onClose={() => {
           setModalVisible(false);
+          setOpenDraft(null);
           setConvertPrefill(null);
           setConvertSource(null);
           setCreatePrefillDate(null);
@@ -2280,6 +2369,7 @@ const portrait = () => ScreenOrientation.lockAsync(ScreenOrientation.Orientation
         }}
         onSavedToCalendar={async () => {
           setModalVisible(false);
+          setOpenDraft(null);
           setCreatePrefillDate(null);
           setCreatePrefillMinutes(null);
           setCalendarPermission("granted");
@@ -2488,6 +2578,7 @@ const styles = StyleSheet.create({
   errorPromptText: { color: colors.danger, fontSize: 13, fontWeight: "600" },
   emptyText: {
     color: colors.textMuted,
+    paddingHorizontal: 24,
     textAlign: "center",
     marginTop: 40,
     fontSize: 15,

@@ -13,6 +13,7 @@ import {
   Animated,
   PanResponder,
   Alert,
+  AppState,
   Image,
   Dimensions,
 } from 'react-native';
@@ -60,6 +61,16 @@ import {
 import { toExpoRecurrenceRule } from '../lib/recurrence';
 import { EventStop, cleanStops, shiftStops, stopDays } from '../lib/stops';
 import { useRegisterModal } from '../lib/modalPresence';
+import {
+  DraftSource,
+  EventDraft,
+  EventDraftForm,
+  draftHasContent,
+  fromWallClock,
+  removeEventDraft,
+  saveEventDraft,
+  toWallClock,
+} from '../lib/eventDrafts';
 
 type Contact = {
   id: string;
@@ -100,6 +111,11 @@ type Props = {
   // An Important date is saved to the phone calendar, not as a Ping (see
   // saveImportantDate) - the host refreshes that side instead.
   onSavedToCalendar?: () => void;
+  // An unfinished event being picked back up (see lib/eventDrafts.ts).
+  draft?: EventDraft | null;
+  // Kept with the draft, so finishing it later still cleans up the calendar
+  // item it was converted from.
+  convertSource?: DraftSource | null;
 };
 
 export default function CreateEventModal({
@@ -110,6 +126,8 @@ export default function CreateEventModal({
   prefill,
   initialMinutes,
   onSavedToCalendar,
+  draft,
+  convertSource,
 }: Props) {
   useRegisterModal(visible);
   const { session } = useAuth();
@@ -211,9 +229,166 @@ export default function CreateEventModal({
   useEffect(() => {
     if (visible) {
       dragY.setValue(0);
+      draftIdRef.current = draft?.id ?? Crypto.randomUUID();
+      draftStoredRef.current = !!draft;
+      finishedRef.current = false;
       resetForm();
+      if (draft) applyDraft(draft.form);
     }
+    startingFormRef.current = null;
   }, [visible]);
+
+  // --- Auto-saving the unfinished form (lib/eventDrafts.ts) ---
+  const draftIdRef = useRef('');
+  // Whether this form is in Drafts already.
+  const draftStoredRef = useRef(false);
+  // The event has been created - nothing left to keep.
+  const finishedRef = useRef(false);
+  // The form as it opened, so one nobody touched isn't kept. Null until the
+  // opening values have settled (see formSession).
+  const startingFormRef = useRef<string | null>(null);
+  const lastSavedRef = useRef<string | null>(null);
+  const [formSession, setFormSession] = useState(0);
+
+  const form: EventDraftForm = {
+    title,
+    description,
+    location,
+    eventDate: toWallClock(eventDate),
+    endDate: endDate ? toWallClock(endDate) : null,
+    isMultiDay,
+    isAllDay,
+    stops,
+    recurrence,
+    reminderMinutes,
+    isImportantDate,
+    timeZone,
+    zoneFromLocation,
+    zonePicked: zonePickedRef.current,
+    isPublic,
+    discoverable,
+    discoverCategory,
+    capacity,
+    price,
+    imageUri,
+    originalImageUri,
+    galleryImageUrl,
+    contactIds: selectedContactIds,
+    coHostIds: selectedCoHostIds,
+    groupIds: selectedGroupIds,
+    excludedGroupMemberIds,
+    items,
+  };
+  const formJson = JSON.stringify(form);
+
+  // Saves now if anything changed since the last save. remind: whether Home
+  // should offer to pick it back up.
+  const saveDraftNow = (remind = true) => {
+    const userId = session?.user?.id;
+    if (!visible || !userId || finishedRef.current || startingFormRef.current === null) return;
+    if (remind && formJson === lastSavedRef.current) return;
+    if (!draftStoredRef.current && formJson === startingFormRef.current) return;
+    lastSavedRef.current = formJson;
+    if (draftHasContent(form)) {
+      draftStoredRef.current = true;
+      saveEventDraft(userId, { id: draftIdRef.current, remind, source: convertSource ?? null, form });
+    } else if (draftStoredRef.current) {
+      // Everything was cleared out again.
+      draftStoredRef.current = false;
+      removeEventDraft(userId, draftIdRef.current);
+    }
+  };
+  const saveDraftRef = useRef(saveDraftNow);
+  useEffect(() => {
+    saveDraftRef.current = saveDraftNow;
+  });
+
+  // Runs in the render where resetForm/applyDraft's values have landed.
+  useEffect(() => {
+    if (!visible) return;
+    startingFormRef.current = formJson;
+    lastSavedRef.current = draft ? formJson : null;
+  }, [formSession]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const timer = setTimeout(() => saveDraftRef.current(), 500);
+    return () => clearTimeout(timer);
+  }, [visible, formJson]);
+
+  // Leaving the app: don't wait for the timer, iOS may not let it fire.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') saveDraftRef.current();
+    });
+    return () => sub.remove();
+  }, []);
+
+  const discardDraft = () => {
+    finishedRef.current = true;
+    if (draftStoredRef.current && session?.user?.id) removeEventDraft(session.user.id, draftIdRef.current);
+    draftStoredRef.current = false;
+  };
+
+  // Cancel (and Android's back button) asks, so an event someone really
+  // doesn't want doesn't pile up in Drafts. Swiping the sheet down just
+  // keeps it - that's too easy to do by accident.
+  const handleCancel = () => {
+    const untouched = startingFormRef.current === null || formJson === startingFormRef.current;
+    if (submitting || untouched || !draftHasContent(form)) {
+      saveDraftNow();
+      onClose();
+      return;
+    }
+    Alert.alert('Save this event as a draft?', "You can finish it later from Drafts, in your profile menu.", [
+      {
+        text: 'Save Draft',
+        onPress: () => {
+          saveDraftNow(false);
+          onClose();
+        },
+      },
+      {
+        text: 'Discard',
+        style: 'destructive',
+        onPress: () => {
+          discardDraft();
+          onClose();
+        },
+      },
+      { text: 'Keep Editing', style: 'cancel' },
+    ]);
+  };
+
+  const applyDraft = (d: EventDraftForm) => {
+    setTitle(d.title);
+    setDescription(d.description);
+    setLocation(d.location);
+    setEventDate(fromWallClock(d.eventDate));
+    setEndDate(d.endDate ? fromWallClock(d.endDate) : null);
+    setIsMultiDay(d.isMultiDay);
+    setIsAllDay(d.isAllDay);
+    setStops(d.stops);
+    setRecurrence(d.recurrence);
+    setReminderMinutes(d.reminderMinutes);
+    setIsImportantDate(d.isImportantDate);
+    setTimeZone(d.timeZone);
+    setZoneFromLocation(d.zoneFromLocation);
+    zonePickedRef.current = d.zonePicked;
+    setIsPublic(d.isPublic);
+    setDiscoverable(d.discoverable);
+    setDiscoverCategory(d.discoverCategory as ActivityCategory);
+    setCapacity(d.capacity);
+    setPrice(d.price);
+    setImageUri(d.imageUri);
+    setOriginalImageUri(d.originalImageUri);
+    setGalleryImageUrl(d.galleryImageUrl);
+    setSelectedContactIds(d.contactIds);
+    setSelectedCoHostIds(d.coHostIds);
+    setSelectedGroupIds(d.groupIds);
+    setExcludedGroupMemberIds(d.excludedGroupMemberIds);
+    setItems(d.items);
+  };
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -229,6 +404,16 @@ export default function CreateEventModal({
       hideSub.remove();
     };
   }, []);
+
+  // The responder below is made once, so it reaches the current form
+  // through this.
+  const swipeCloseRef = useRef(onClose);
+  useEffect(() => {
+    swipeCloseRef.current = () => {
+      saveDraftNow();
+      onClose();
+    };
+  });
 
   const panResponder = useRef(
     PanResponder.create({
@@ -247,7 +432,7 @@ export default function CreateEventModal({
             toValue: Dimensions.get('window').height,
             duration: 200,
             useNativeDriver: true,
-          }).start(() => onClose());
+          }).start(() => swipeCloseRef.current());
         } else {
           Animated.spring(dragY, { toValue: 0, useNativeDriver: true, bounciness: 6 }).start();
         }
@@ -321,7 +506,7 @@ export default function CreateEventModal({
     // Groups someone else shared with you - their members get materialized
     // into your own contacts the first time this loads (see loadMemberGroups).
     // groupsLoading blocks Send until this settles, below.
-    const { groups: memberGroups, newContacts } = await loadMemberGroups(
+    const { groups: memberGroups, newContacts, failed: memberGroupsFailed } = await loadMemberGroups(
       supabase,
       session!.user.id,
       contactsData || []
@@ -329,6 +514,15 @@ export default function CreateEventModal({
     if (memberGroups.length > 0) setGroups([...ownedGroups, ...memberGroups]);
     if (newContacts.length > 0) {
       setContacts((prev) => [...prev, ...newContacts].sort((a, b) => a.name.localeCompare(b.name)));
+    }
+    // A reopened draft can name people or groups deleted since - inviting
+    // one would fail the whole batch of invites.
+    if (draft && !contactsError && !groupsError && !memberGroupsFailed) {
+      const known = new Set([...(contactsData || []), ...newContacts].map((c) => c.id));
+      const knownGroups = new Set([...ownedGroups, ...memberGroups].map((g) => g.id));
+      setSelectedContactIds((prev) => prev.filter((id) => known.has(id)));
+      setSelectedCoHostIds((prev) => prev.filter((id) => known.has(id)));
+      setSelectedGroupIds((prev) => prev.filter((id) => knownGroups.has(id)));
     }
     setGroupsLoading(false);
   };
@@ -516,6 +710,7 @@ export default function CreateEventModal({
     setItems([]);
     setBringOpen(false);
     setShowAllContacts(false);
+    setFormSession((n) => n + 1);
   };
 
   const formatDate = (date: Date) =>
@@ -852,6 +1047,7 @@ export default function CreateEventModal({
       );
       await schedulePersonalItemReminder(id, title.trim(), start, reminderMinutes ?? 1440, true);
       await setPersonalItemImportant(id, true);
+      discardDraft();
       resetForm();
       onSavedToCalendar?.();
     } catch (err) {
@@ -968,6 +1164,11 @@ export default function CreateEventModal({
       setSubmitting(false);
     }
 
+    // The event exists now. Dropped here rather than when the sheet closes:
+    // the texting step next leaves the app, and a draft still around after
+    // that could be sent a second time.
+    discardDraft();
+
     // Same-app-only invites (or drafts, with no invitees at all) skip
     // straight to finishing - the queue only interrupts when there's
     // actually someone to text.
@@ -982,7 +1183,7 @@ export default function CreateEventModal({
   };
 
   return (
-    <SheetModal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <SheetModal visible={visible} animationType="slide" transparent onRequestClose={handleCancel}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1528,7 +1729,7 @@ export default function CreateEventModal({
 
           <TouchableOpacity
             style={styles.closeArea}
-            onPress={onClose}
+            onPress={handleCancel}
             disabled={showPicker || keyboardVisible}
           >
             {!showPicker && !keyboardVisible && <Text style={styles.closeText}>Cancel</Text>}
