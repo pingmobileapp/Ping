@@ -1183,7 +1183,13 @@ export default function CreateEventModal({
   };
 
   return (
-    <SheetModal visible={visible} animationType="slide" transparent onRequestClose={handleCancel}>
+    <SheetModal
+      visible={visible}
+      animationType="slide"
+      transparent
+      // Android's back button: puts the keyboard away first, like anywhere else.
+      onRequestClose={() => (keyboardVisible ? Keyboard.dismiss() : handleCancel())}
+    >
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
