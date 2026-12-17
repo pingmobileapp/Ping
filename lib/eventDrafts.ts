@@ -6,9 +6,9 @@ import { EventStop } from './stops';
 // Unfinished New Event forms, kept on this phone as they're typed. The form
 // used to live in memory only, so leaving Ping to look up an address in
 // Messages lost all of it whenever iOS closed the app in the background, or
-// the sheet got swiped down (reported 2026-12-16). Separate from "Save for
-// later" drafts, which are real events rows: these need no title, no
-// network, and remember who was picked.
+// the sheet got swiped down (reported 2026-12-16). "Save for later" uses
+// these too. Drafts saved before that are events rows with status 'draft',
+// finished in EditEventModal.
 
 // Everything the form holds. Dates are what the pickers show (the clock on
 // the wall, no zone), so a draft reopened in another time zone still reads

@@ -715,8 +715,17 @@ export default function EditEventModal({ visible, event, onClose, onSaved, onDel
   // changed the date/location/title afterward — this asks the host whether
   // to let them know before saving, rather than always doing one or the
   // other silently.
-  const confirmAndSave = (sendNow: boolean) => {
+  const confirmAndSave = (sendNow: boolean, guestsOk = false) => {
     if (!event) return;
+
+    // A draft event has nowhere to keep guests who haven't been invited.
+    if (isDraft && !sendNow && !guestsOk && getNewInviteeIds().length > 0) {
+      Alert.alert('Save without your guests?', "Guests aren't kept in this draft. Pick them when you're ready to send it.", [
+        { text: 'Go Back', style: 'cancel' },
+        { text: 'Save Draft', onPress: () => confirmAndSave(false, true) },
+      ]);
+      return;
+    }
 
     if (event.recurrence_id) {
       Alert.alert('Apply changes to', undefined, [
@@ -889,8 +898,12 @@ export default function EditEventModal({ visible, event, onClose, onSaved, onDel
 
     setSubmitting(true);
 
+    // Saving a draft invites nobody. It used to send whoever was picked a
+    // real invite to an event that wasn't finished.
+    const inviteeIds = isDraft && !sendNow ? [] : resolveInviteeContactIds();
+
     // Before anything is written, so "Go back" leaves the event untouched.
-    if (!(await confirmUnreachableInvitees(resolveInviteeContactIds().map((cid) => contacts.find((c) => c.id === cid))))) {
+    if (!(await confirmUnreachableInvitees(inviteeIds.map((cid) => contacts.find((c) => c.id === cid))))) {
       setSubmitting(false);
       return;
     }
@@ -1031,7 +1044,7 @@ export default function EditEventModal({ visible, event, onClose, onSaved, onDel
     // Newly selected people get invited whether this is the draft's first
     // send or just adding more people to an event that already went out.
     let smsQueueItems: QueueContact[] = [];
-    const contactIds = resolveInviteeContactIds();
+    const contactIds = inviteeIds;
     if (contactIds.length > 0) {
       const { data: existingInvitees } = await supabase
         .from('invitees')

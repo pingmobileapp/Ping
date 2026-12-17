@@ -360,6 +360,15 @@ export default function CreateEventModal({
     ]);
   };
 
+  // "Save for later" used to create a draft event on the server, which had
+  // nowhere to keep the guests - reopened and sent, it went to nobody. The
+  // draft on the phone has the whole form, and Home's card shows where it
+  // went.
+  const handleSaveForLater = () => {
+    saveDraftNow();
+    onClose();
+  };
+
   const applyDraft = (d: EventDraftForm) => {
     setTitle(d.title);
     setDescription(d.description);
@@ -1058,7 +1067,8 @@ export default function CreateEventModal({
     }
   };
 
-  const submit = async (status: 'sent' | 'draft') => {
+  const submit = async () => {
+    const status = 'sent';
     // The Send/Save buttons' disabled={submitting} only takes effect on the
     // next render, so a fast double-tap can call submit() twice before that
     // lands - without this guard, both calls run createOccurrence and the
@@ -1077,9 +1087,7 @@ export default function CreateEventModal({
 
     setSubmitting(true);
 
-    // Drafts don't invite anyone yet, so only a real send needs the check.
     if (
-      status === 'sent' &&
       !(await confirmUnreachableInvitees(resolveInviteeContactIds().map((cid) => contacts.find((c) => c.id === cid))))
     ) {
       setSubmitting(false);
@@ -1694,7 +1702,7 @@ export default function CreateEventModal({
                 // Just yours: nothing to send, and nothing to finish later.
                 <TouchableOpacity
                   style={[styles.footerButton, styles.sendButton]}
-                  onPress={() => submit('sent')}
+                  onPress={() => submit()}
                   disabled={submitting || groupsLoading}
                 >
                   <Text style={styles.sendButtonText}>
@@ -1703,12 +1711,12 @@ export default function CreateEventModal({
                 </TouchableOpacity>
               ) : (
               <>
-              <TouchableOpacity style={[styles.footerButton, styles.saveButton]} onPress={() => submit('draft')} disabled={submitting}>
+              <TouchableOpacity style={[styles.footerButton, styles.saveButton]} onPress={handleSaveForLater} disabled={submitting}>
                 <Text style={styles.saveButtonText}>Save for later</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.footerButton, styles.sendButton]}
-                onPress={() => submit('sent')}
+                onPress={() => submit()}
                 disabled={submitting || groupsLoading}
               >
                 <Text style={styles.sendButtonText}>
