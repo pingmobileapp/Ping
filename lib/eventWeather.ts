@@ -1,4 +1,5 @@
 import { supabase } from '../supabase';
+import { REGION } from './region';
 import { getCurrentCoords, getLocationPermissionStatus } from './location';
 
 // Neither supabase-js's functions.invoke nor a plain fetch() has a default
@@ -74,7 +75,7 @@ export async function geocodeEventLocation(location: string): Promise<{ lat: num
   let result: { lat: number; lng: number } | null = null;
   try {
     const { data, error } = await withTimeout(
-      supabase.functions.invoke('geocode-location', { body: { location } }),
+      supabase.functions.invoke('geocode-location', { body: { location, country: REGION } }),
       NETWORK_TIMEOUT_MS
     );
     if (!error && data && data.lat != null && data.lng != null) {

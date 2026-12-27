@@ -1,3 +1,4 @@
+import { degrees } from '../../lib/region';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -561,7 +562,7 @@ export default function DiscoverScreen() {
                     {!!weather && (
                       <TouchableOpacity onPress={handleWeatherPress} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
                         <Text style={styles.cardWeatherText}>
-                          {weather.icon} {weather.highF}°/{weather.lowF}°
+                          {weather.icon} {degrees(weather.highF)}°/{degrees(weather.lowF)}°
                         </Text>
                       </TouchableOpacity>
                     )}

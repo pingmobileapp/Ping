@@ -1,3 +1,4 @@
+import { degrees } from '../lib/region';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -1074,7 +1075,7 @@ export default function EventDetailContent({ eventId, onClose, variant = 'modal'
           {!!weather && (
             <TouchableOpacity onPress={handleWeatherPress} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               <Text style={styles.weatherText}>
-                {weather.icon} {weather.highF}°/{weather.lowF}°
+                {weather.icon} {degrees(weather.highF)}°/{degrees(weather.lowF)}°
               </Text>
             </TouchableOpacity>
           )}

@@ -24,10 +24,10 @@ async function throttle() {
   lastCallAt = Date.now();
 }
 
-async function nominatim(query: string, userAgent: string): Promise<Lookup> {
+async function nominatim(query: string, userAgent: string, country: string): Promise<Lookup> {
   await throttle();
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=${encodeURIComponent(query)}`;
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=${country}&q=${encodeURIComponent(query)}`;
     const res = await fetch(url, { headers: { 'User-Agent': userAgent } });
     if (!res.ok) {
       console.error('Nominatim refused:', res.status, query);
@@ -44,7 +44,7 @@ async function nominatim(query: string, userAgent: string): Promise<Lookup> {
   }
 }
 
-async function photon(query: string, userAgent: string): Promise<Lookup> {
+async function photon(query: string, userAgent: string, country: string): Promise<Lookup> {
   await throttle();
   try {
     const url = `https://photon.komoot.io/api/?limit=5&q=${encodeURIComponent(query)}`;
@@ -54,9 +54,9 @@ async function photon(query: string, userAgent: string): Promise<Lookup> {
       return 'error';
     }
     const data = await res.json();
-    // Photon has no country filter, so pick the first US match.
-    const us = (data?.features ?? []).find((f: any) => f?.properties?.countrycode === 'US');
-    const [lng, lat] = us?.geometry?.coordinates ?? [];
+    // Photon has no country filter, so pick the first match in the wanted country.
+    const match = (data?.features ?? []).find((f: any) => f?.properties?.countrycode === country.toUpperCase());
+    const [lng, lat] = match?.geometry?.coordinates ?? [];
     return typeof lat === 'number' && typeof lng === 'number' ? { lat, lng } : null;
   } catch (err) {
     console.error('Photon failed:', query, err);
@@ -67,10 +67,13 @@ async function photon(query: string, userAgent: string): Promise<Lookup> {
 export async function geocodeLocation(
   admin: ReturnType<typeof createClient>,
   locationText: string,
-  userAgent = 'PingApp-Discover/1.0'
+  userAgent = 'PingApp-Discover/1.0',
+  country = 'us'
 ): Promise<Coords | null> {
-  const key = locationText.trim().toLowerCase();
-  if (!key) return null;
+  const place = locationText.trim().toLowerCase();
+  if (!place) return null;
+  // US lookups keep their old cache key; other countries get their own.
+  const key = country === 'us' ? place : `${place} [${country}]`;
 
   const { data: cached } = await admin
     .from('geocode_cache')
@@ -81,8 +84,8 @@ export async function geocodeLocation(
     return cached.lat !== null && cached.lng !== null ? { lat: cached.lat, lng: cached.lng } : null;
   }
 
-  const first = await nominatim(locationText, userAgent);
-  const result = first && first !== 'error' ? first : await photon(locationText, userAgent);
+  const first = await nominatim(locationText, userAgent, country);
+  const result = first && first !== 'error' ? first : await photon(locationText, userAgent, country);
   if (result === 'error' || (result === null && first === 'error')) return null;
 
   await admin.from('geocode_cache').upsert({

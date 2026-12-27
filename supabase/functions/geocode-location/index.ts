@@ -16,7 +16,7 @@ import { geocodeLocation } from '../_shared/geocode.ts';
 
 serve(async (req) => {
   try {
-    const { location } = await req.json();
+    const { location, country } = await req.json();
     if (!location || typeof location !== 'string') {
       return new Response(JSON.stringify({ error: 'location required' }), { status: 400 });
     }
@@ -29,7 +29,10 @@ serve(async (req) => {
     }
     const admin = createClient(supabaseUrl, serviceRoleKey);
 
-    const coords = await geocodeLocation(admin, location, 'PingApp-EventWeather/1.0');
+    // The phone sends its region, so "Springfield" means the one in that country. Older app versions send nothing: US.
+    const region = typeof country === 'string' && /^[A-Za-z]{2}$/.test(country) ? country.toLowerCase() : 'us';
+    let coords = await geocodeLocation(admin, location, 'PingApp-EventWeather/1.0', region);
+    if (!coords && region !== 'us') coords = await geocodeLocation(admin, location, 'PingApp-EventWeather/1.0');
     return new Response(JSON.stringify(coords ?? { lat: null, lng: null }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },

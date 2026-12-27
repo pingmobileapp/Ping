@@ -1,3 +1,4 @@
+import { degrees } from '../lib/region';
 import React from 'react';
 import { Alert, Linking, View, Text, Image, StyleSheet, TouchableOpacity } from 'react-native';
 import { colors, EVENT_IMAGE_ASPECT_RATIO } from '../lib/theme';
@@ -123,7 +124,7 @@ export default function EventCard({
               {!!weather && (
                 <TouchableOpacity onPress={handleWeatherPress} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
                   <Text style={styles.weatherText}>
-                    {weather.icon} {weather.highF}°/{weather.lowF}°
+                    {weather.icon} {degrees(weather.highF)}°/{degrees(weather.lowF)}°
                   </Text>
                 </TouchableOpacity>
               )}
