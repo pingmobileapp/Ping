@@ -9,6 +9,11 @@ export function normalizePhone(raw: string | null | undefined): string | null {
   return digits;
 }
 
+const labelRank = (label?: string) => {
+  if (/fax|pager/i.test(label || '')) return 2;
+  return /mobile|cell|iphone/i.test(label || '') ? 0 : 1;
+};
+
 // Which of a phone contact's numbers to import. Invites go out by text, so a
 // mobile number beats whichever happens to be listed first (often an old
 // "home" landline). Otherwise keeps the phone's own order, with fax/pager
@@ -18,17 +23,77 @@ export function normalizePhone(raw: string | null | undefined): string | null {
 export function pickBestPhone(
   numbers: { number?: string; label?: string }[] | null | undefined
 ): string | null {
-  const rank = (label?: string) => {
-    if (/fax|pager/i.test(label || '')) return 2;
-    return /mobile|cell|iphone/i.test(label || '') ? 0 : 1;
-  };
   let best: { number: string; rank: number } | null = null;
   for (const n of numbers || []) {
     if (!n.number) continue;
-    const r = rank(n.label);
+    const r = labelRank(n.label);
     if (!best || r < best.rank) best = { number: n.number, rank: r };
   }
   return best?.number ?? null;
+}
+
+export const formatPhone = (phone: string | null) => {
+  if (!phone) return null;
+  const d = normalizePhone(phone);
+  if (d && d.length === 10) return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+  return phone;
+};
+
+// "David Hardy" and "Hardy David" are the same person to a human - phone
+// imports sometimes flip first/last - so names compare by their words
+// regardless of order.
+export const nameKey = (name: string) =>
+  name
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .sort()
+    .join(' ');
+
+export type MobileUpgrade = { id: string; name: string; oldPhone: string; newPhone: string };
+
+// Ping contacts saved with a landline whose card in the phone also has a
+// mobile number (imports used to take the first number listed). A wrong
+// number would text a stranger, so the card must match on both name and
+// saved number, and anything ambiguous is left alone: cards that disagree on
+// the mobile, or a mobile another contact already has. People already on
+// Ping are skipped - invites reach them in the app.
+export function findMobileUpgrades(
+  contacts: { id: string; name: string; phone: string | null; linked_user_id: string | null }[],
+  deviceContacts: { name?: string; phoneNumbers?: { number?: string; label?: string }[] }[]
+): MobileUpgrade[] {
+  const cardsByName = new Map<string, { phone: string | null; mobile: boolean }[][]>();
+  for (const d of deviceContacts) {
+    if (!d.name || !d.phoneNumbers?.length) continue;
+    const numbers = d.phoneNumbers.map((n) => ({
+      phone: normalizePhone(n.number),
+      mobile: labelRank(n.label) === 0,
+    }));
+    const key = nameKey(d.name);
+    cardsByName.set(key, [...(cardsByName.get(key) || []), numbers]);
+  }
+
+  const found: MobileUpgrade[] = [];
+  for (const c of contacts) {
+    const saved = normalizePhone(c.phone);
+    if (!saved || c.linked_user_id) continue;
+    const cards = (cardsByName.get(nameKey(c.name)) || []).filter((card) => card.some((n) => n.phone === saved));
+    // Already a mobile number.
+    if (cards.some((card) => card.some((n) => n.phone === saved && n.mobile))) continue;
+    const mobiles = new Set<string>();
+    for (const card of cards) {
+      const mobile = card.find((n) => n.mobile && n.phone && n.phone.length >= 10)?.phone;
+      if (mobile) mobiles.add(mobile);
+    }
+    if (mobiles.size !== 1) continue;
+    found.push({ id: c.id, name: c.name, oldPhone: saved, newPhone: [...mobiles][0] });
+  }
+
+  const uses = new Map<string, number>();
+  for (const p of [...contacts.map((c) => normalizePhone(c.phone)), ...found.map((f) => f.newPhone)]) {
+    if (p) uses.set(p, (uses.get(p) || 0) + 1);
+  }
+  return found.filter((f) => uses.get(f.newPhone) === 1);
 }
 
 type SupabaseClient = any;
