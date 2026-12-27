@@ -11,11 +11,21 @@ import {
   KeyboardAvoidingView,
   ActivityIndicator,
   Alert,
+  Linking,
 } from 'react-native';
 import { useRouter, Stack, useFocusEffect } from 'expo-router';
+import * as Contacts from 'expo-contacts';
 import { supabase } from '../supabase';
 import { useAuth } from '../lib/AuthContext';
-import { normalizePhone, healContactLink } from '../lib/phone';
+import MobileNumbersModal from '../components/MobileNumbersModal';
+import {
+  normalizePhone,
+  healContactLink,
+  formatPhone,
+  nameKey,
+  findMobileUpgrades,
+  type MobileUpgrade,
+} from '../lib/phone';
 import { colors } from '../lib/theme';
 
 // Settings -> Contacts. Asked for after a host invited two old contacts that
@@ -36,24 +46,6 @@ type ContactRow = {
   linked_user_id: string | null;
 };
 
-const formatPhone = (phone: string | null) => {
-  if (!phone) return null;
-  const d = normalizePhone(phone);
-  if (d && d.length === 10) return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
-  return phone;
-};
-
-// "David Hardy" and "Hardy David" are the same person to a human - phone
-// imports sometimes flip first/last - so duplicates compare the name's words
-// regardless of order.
-const nameKey = (name: string) =>
-  name
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .sort()
-    .join(' ');
-
 export default function ContactsScreen() {
   const router = useRouter();
   const { session } = useAuth();
@@ -64,6 +56,8 @@ export default function ContactsScreen() {
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [saving, setSaving] = useState(false);
+  const [checkingPhone, setCheckingPhone] = useState(false);
+  const [upgrades, setUpgrades] = useState<MobileUpgrade[] | null>(null);
 
   const load = useCallback(async () => {
     if (!session?.user?.id) return;
@@ -99,6 +93,39 @@ export default function ContactsScreen() {
       (c) => !q || c.name.toLowerCase().includes(q) || (!!digits && (c.phone || '').includes(digits))
     );
   }, [contacts, search]);
+
+  // Compares on the device; only the numbers they confirm in
+  // MobileNumbersModal are saved.
+  const handleFindMobiles = async () => {
+    setCheckingPhone(true);
+    try {
+      const permission = await Contacts.requestPermissionsAsync();
+      if (permission.status !== 'granted') {
+        Alert.alert('Contacts access is off', "Turn on Contacts for Ping in your phone's Settings to do this.", [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Open Settings', onPress: () => Linking.openSettings() },
+        ]);
+        return;
+      }
+      const { data } = await Contacts.getContactsAsync({ fields: [Contacts.Fields.PhoneNumbers] });
+      const found = findMobileUpgrades(contacts, data);
+      if (found.length > 0) {
+        setUpgrades(found);
+      } else {
+        Alert.alert(
+          'Nothing to switch',
+          permission.accessPrivileges === 'limited'
+            ? "Ping can only see some of your phone's contacts, and none of those have a different cell number. You can allow all contacts in your phone's Settings."
+            : "We didn't find a different number marked as mobile in your phone for anyone here who isn't on Ping."
+        );
+      }
+    } catch (err) {
+      console.error('Error checking phone for mobile numbers:', err);
+      Alert.alert("Couldn't check your phone", 'Please try again.');
+    } finally {
+      setCheckingPhone(false);
+    }
+  };
 
   const openEditor = (c: ContactRow) => {
     setEditing(c);
@@ -230,6 +257,14 @@ export default function ContactsScreen() {
         clearButtonMode="while-editing"
       />
 
+      {Platform.OS !== 'web' && contacts.length > 0 && (
+        <TouchableOpacity style={styles.mobileButton} onPress={handleFindMobiles} disabled={checkingPhone}>
+          <Text style={styles.mobileButtonText}>
+            {checkingPhone ? 'Checking your phone…' : 'Use cell numbers from my phone'}
+          </Text>
+        </TouchableOpacity>
+      )}
+
       {unreachableCount > 0 && (
         <Text style={styles.notice}>
           {unreachableCount === 1
@@ -254,6 +289,15 @@ export default function ContactsScreen() {
           }
         />
       )}
+
+      <MobileNumbersModal
+        upgrades={upgrades}
+        onClose={() => setUpgrades(null)}
+        onDone={() => {
+          setUpgrades(null);
+          load();
+        }}
+      />
 
       <Modal visible={!!editing} transparent animationType="fade" onRequestClose={() => setEditing(null)}>
         <KeyboardAvoidingView
@@ -309,6 +353,15 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     marginBottom: 10,
   },
+  mobileButton: {
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: 10,
+    padding: 12,
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  mobileButtonText: { color: colors.primary, fontSize: 15, fontWeight: '700' },
   notice: {
     color: colors.textPrimary,
     backgroundColor: colors.warningPale,
