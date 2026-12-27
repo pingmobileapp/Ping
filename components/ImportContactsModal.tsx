@@ -16,7 +16,7 @@ import * as Contacts from 'expo-contacts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../supabase';
 import { useAuth } from '../lib/AuthContext';
-import { findOrCreateContact } from '../lib/phone';
+import { findOrCreateContact, pickBestPhone } from '../lib/phone';
 import { colors } from '../lib/theme';
 
 const CONSENT_KEY = 'ping.contactsUploadConsent.v1';
@@ -107,7 +107,7 @@ export default function ImportContactsModal({ visible, onClose, onImported }: Pr
       .map((c, idx) => ({
         key: c.id ? `${c.id}-${idx}` : `contact-${idx}-${c.name}`,
         name: c.name!,
-        phone: c.phoneNumbers?.[0]?.number || null,
+        phone: pickBestPhone(c.phoneNumbers),
       }));
 
     setDeviceContacts(mapped);

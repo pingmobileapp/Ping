@@ -9,6 +9,28 @@ export function normalizePhone(raw: string | null | undefined): string | null {
   return digits;
 }
 
+// Which of a phone contact's numbers to import. Invites go out by text, so a
+// mobile number beats whichever happens to be listed first (often an old
+// "home" landline). Otherwise keeps the phone's own order, with fax/pager
+// last. Goes by the label only - a cell number saved as "home" looks like
+// any other home number. Labels are free text and vary by platform
+// ("mobile", "iPhone", "faxHome", "_$!<Mobile>!$_"), hence the loose match.
+export function pickBestPhone(
+  numbers: { number?: string; label?: string }[] | null | undefined
+): string | null {
+  const rank = (label?: string) => {
+    if (/fax|pager/i.test(label || '')) return 2;
+    return /mobile|cell|iphone/i.test(label || '') ? 0 : 1;
+  };
+  let best: { number: string; rank: number } | null = null;
+  for (const n of numbers || []) {
+    if (!n.number) continue;
+    const r = rank(n.label);
+    if (!best || r < best.rank) best = { number: n.number, rank: r };
+  }
+  return best?.number ?? null;
+}
+
 type SupabaseClient = any;
 
 export type Contact = {
