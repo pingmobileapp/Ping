@@ -85,7 +85,7 @@ https://pingmobileapp.github.io/Ping/privacy.html
 ### App access
 Choose **All or some functionality is restricted**, then add instructions:
 - Name: `Demo account`
-- Username: `pierson.willhite+applereview3@gmail.com`
+- Username: `[enter in Play Console]`
 - Password: *(same as the Apple review account)*
 - Any other information:
 ```
