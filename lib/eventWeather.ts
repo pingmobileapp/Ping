@@ -1,3 +1,4 @@
+import * as Location from 'expo-location';
 import { supabase } from '../supabase';
 import { REGION } from './region';
 import { getCurrentCoords, getLocationPermissionStatus } from './location';
@@ -67,6 +68,29 @@ const WEATHER_ICONS: Record<number, string> = {
 const geocodeCache = new Map<string, { lat: number; lng: number } | null>();
 const forecastCache = new Map<string, Record<string, DailyWeather>>();
 
+// The phone's own map lookup (Apple's or Google's), for when our server has no
+// answer: since Nov 2026 the free lookup services refuse most requests from it.
+// Only a match in the phone's own country counts, as on the server: "Hyde Park,
+// London" can come back as London, Ontario, and a wrong place means the wrong
+// weather and time zone. For the same reason it's only for text that reads like
+// an address or town, not "Grandma's" - those get the phone's own area instead.
+// Never prompts; Android needs location to be allowed.
+async function geocodeOnPhone(location: string): Promise<{ lat: number; lng: number } | null> {
+  if (!/[\d,]/.test(location)) return null;
+  const country = REGION || 'US';
+  const lookUp = async () => {
+    const [match] = await Location.geocodeAsync(location);
+    if (!match) return null;
+    const [place] = await Location.reverseGeocodeAsync(match);
+    return place?.isoCountryCode?.toUpperCase() === country ? { lat: match.latitude, lng: match.longitude } : null;
+  };
+  try {
+    return await withTimeout(lookUp(), NETWORK_TIMEOUT_MS);
+  } catch {
+    return null;
+  }
+}
+
 export async function geocodeEventLocation(location: string): Promise<{ lat: number; lng: number } | null> {
   const key = location.trim().toLowerCase();
   if (!key) return null;
@@ -82,8 +106,10 @@ export async function geocodeEventLocation(location: string): Promise<{ lat: num
       result = { lat: data.lat, lng: data.lng };
     }
   } catch (err) {
-    console.error('Error geocoding event location:', err);
+    // A slow or unreachable server still leaves the phone's own lookup below.
+    console.warn('Error geocoding event location:', err);
   }
+  if (!result) result = await geocodeOnPhone(location);
   geocodeCache.set(key, result);
   return result;
 }
@@ -149,7 +175,8 @@ export async function fetchWeatherForEvents(
   events: { id: string; location: string | null; event_date: string }[]
 ): Promise<Record<string, DailyWeather>> {
   const permission = await getLocationPermissionStatus();
-  const deviceCoords = permission === 'granted' ? await getCurrentCoords() : null;
+  // A phone that can't get a fix would otherwise hold up every card's weather.
+  const deviceCoords = permission === 'granted' ? await withTimeout(getCurrentCoords(), NETWORK_TIMEOUT_MS).catch(() => null) : null;
 
   const uniqueLocations = Array.from(new Set(events.map((e) => (e.location || '').trim()).filter(Boolean)));
   const geocoded = new Map<string, { lat: number; lng: number } | null>();
